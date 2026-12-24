@@ -19,7 +19,7 @@ const server = http.createServer((q, s) => {
   await page.route('https://openrouter.ai/**', async r => {
     const h = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
     if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: h });
-    if (r.request().url().endsWith('/models')) return r.fulfill({ headers: h, json: { data: [{ id: 'teste/modelo', name: 'Modelo de Teste', pricing: { prompt: '0.000001', completion: '0.000002' } }] } });
+    if (r.request().url().endsWith('/models')) return r.fulfill({ headers: h, json: { data: [{ id: 'aion-labs/aion-2.0', name: 'Pensa', reasoning: { mandatory: true } }, { id: 'teste/modelo', name: 'Modelo de Teste', pricing: { prompt: '0.000001', completion: '0.000002' } }] } });
     sent.push(r.request().postDataJSON());
     if (hang) return;
     if (status !== 200) return r.fulfill({ status, headers: h, json: { error: { message: 'x' } } });
@@ -28,7 +28,11 @@ const server = http.createServer((q, s) => {
     r.fulfill({ headers: { ...h, 'content-type': 'text/event-stream' }, body: `data: ${JSON.stringify({ choices: [{ delta: { content: out } }] })}\n\ndata: [DONE]\n\n` });
   });
   const shot = n => shots && page.screenshot({ path: path.join(shots, n + '.png') });
-  const say = async t => { await page.fill('#composer textarea', t); await page.click('.send'); };
+  const say = async t => {
+    const n = sent.length;
+    await page.fill('#composer textarea', t); await page.click('.send');
+    for (let i = 0; sent.length === n; i++) { assert.ok(i < 200, 'pedido não saiu'); await page.waitForTimeout(25); }
+  };
   const nav = n => page.locator(`#log article:last-child [data-do=${n}]`);
 
   await page.goto(`http://localhost:${server.address().port}/`);
@@ -92,6 +96,16 @@ const server = http.createServer((q, s) => {
   await page.goto(page.url().split('#')[0] + '#/ajustes');
   await page.setInputFiles('#import', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(raw) });
   await page.waitForSelector('.list .card:has-text("Helena")');
+  // Modelo que pensa recebe folga de tokens.
+  await page.goto(page.url().split('#')[0] + '#/ajustes');
+  await page.fill('[name=model]', '');
+  await page.waitForSelector('#models .card:first-child:has-text("★ Pensa")');
+  await page.click('#models .card:first-child'); await page.click('form .primary');
+  await page.click('.list .card:has-text("Helena")');
+  await say('oi'); await nav('again').waitFor();
+  assert.equal(sent.at(-1).max_tokens, 4800);
+  assert.equal(sent.at(-1).reasoning.exclude, true);
+  assert.equal(sent[0].reasoning, undefined);
   assert.deepEqual(errors, []);
   console.log('e2e ok');
   await browser.close(); server.close();

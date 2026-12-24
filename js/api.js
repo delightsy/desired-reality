@@ -1,4 +1,7 @@
 const BASE = 'https://openrouter.ai/api/v1';
+// Bons para roleplay, com menos recusas. Aparecem primeiro na busca vazia.
+const SUGGESTED = ['aion-labs/aion-3.5', 'aion-labs/aion-2.0', 'thedrummer/cydonia-24b-v4.1', 'cognitivecomputations/dolphin-mistral-24b-venice-edition'];
+const THINKING_TOKENS = 4000;
 const MESSAGES = {
   401: 'Chave inválida. Confira em Ajustes.',
   402: 'Sem créditos no OpenRouter.',
@@ -11,9 +14,12 @@ const failure = (code, detail) => new Error(MESSAGES[code] || `Erro do modelo ($
 export async function models() {
   const r = await fetch(`${BASE}/models`);
   if (!r.ok) throw failure(r.status);
+  const rank = m => { const i = SUGGESTED.indexOf(m.id); return i < 0 ? SUGGESTED.length : i; };
   return (await r.json()).data
     .filter(m => !m.architecture?.output_modalities || m.architecture.output_modalities.includes('text'))
-    .map(m => ({ id: m.id, name: m.name, context: m.context_length, input: m.pricing?.prompt * 1e6, output: m.pricing?.completion * 1e6 }));
+    .map(m => ({ id: m.id, name: m.name, context: m.context_length, input: m.pricing?.prompt * 1e6, output: m.pricing?.completion * 1e6,
+      suggested: SUGGESTED.includes(m.id), thinking: m.reasoning ? (m.reasoning.supported_efforts?.includes('low') ? 'low' : 'on') : '' }))
+    .sort((a, b) => rank(a) - rank(b));
 }
 
 // Lê o stream SSE e entrega os pedaços de texto.
@@ -42,6 +48,11 @@ export async function* readStream(body) {
 
 export async function* complete({ set, messages, maxTokens, temperature = set.temperature, signal }) {
   const body = { model: set.model, messages, max_tokens: maxTokens, temperature, stream: true };
+  // Modelos que "pensam" gastam tokens antes do texto: dá folga para a resposta não ser cortada.
+  if (set.thinking) {
+    body.max_tokens += THINKING_TOKENS;
+    body.reasoning = { exclude: true, ...(set.thinking === 'low' && { effort: 'low' }) };
+  }
   // Só usa provedores que não guardam os dados para treino.
   if (set.private) body.provider = { data_collection: 'deny' };
   let r;

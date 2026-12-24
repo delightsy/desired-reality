@@ -260,15 +260,18 @@ async function settingsView() {
     try { list ??= await api.models(); } catch { box.innerHTML = '<p class="hint">Não consegui carregar a lista de modelos.</p>'; return; }
     const q = model.value.toLowerCase().trim();
     const hits = list.filter(m => !q || `${m.id} ${m.name}`.toLowerCase().includes(q)).slice(0, 12);
-    box.innerHTML = hits.map(m => `<button type="button" class="card" data-id="${esc(m.id)}"><span><b>${esc(m.name)}</b><small>${price(m.input)} entrada · ${price(m.output)} saída, por milhão de tokens</small></span></button>`).join('') || '<p class="hint">Nenhum modelo encontrado.</p>';
+    box.innerHTML = hits.map(m => `<button type="button" class="card" data-id="${esc(m.id)}"><span><b>${m.suggested ? '★ ' : ''}${esc(m.name)}</b><small>${price(m.input)} entrada · ${price(m.output)} saída, por milhão de tokens</small></span></button>`).join('') || '<p class="hint">Nenhum modelo encontrado.</p>';
   };
   model.onfocus = model.oninput;
   box.onclick = e => { const b = e.target.closest('[data-id]'); if (b) { model.value = b.dataset.id; box.innerHTML = ''; } };
   form.elements.temperature.oninput = e => $('output').value = e.target.value;
-  form.onsubmit = e => {
+  form.onsubmit = async e => {
     e.preventDefault();
-    const f = Object.fromEntries(new FormData(form));
-    db.saveSettings({ ...f, apiKey: f.apiKey.trim(), model: f.model.trim(), userName: f.userName.trim(), temperature: Number(f.temperature), budget: Number(f.budget), private: form.elements.private.checked });
+    const f = Object.fromEntries(new FormData(form)), chosen = f.model.trim();
+    const isPrivate = form.elements.private.checked;
+    if (chosen) list ??= await api.models().catch(() => null);
+    const thinking = list ? list.find(m => m.id === chosen)?.thinking ?? '' : chosen === s.model ? s.thinking : '';
+    db.saveSettings({ ...f, thinking, apiKey: f.apiKey.trim(), model: chosen, userName: f.userName.trim(), temperature: Number(f.temperature), budget: Number(f.budget), private: isPrivate });
     toast('Ajustes salvos.'); go('#/');
   };
   $('#export').onclick = async () => {

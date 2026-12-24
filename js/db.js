@@ -24,7 +24,7 @@ export const putMany = data => run(STORES, 'readwrite', t => {
 });
 
 const KEY = 'desired-reality.settings';
-const DEFAULTS = { apiKey: '', model: '', userName: '', persona: '', temperature: 0.9, length: 'media', budget: 32000, private: true };
+const DEFAULTS = { apiKey: '', model: '', thinking: '', userName: '', persona: '', temperature: 0.9, length: 'media', budget: 32000, private: true };
 export function settings() {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY)) }; } catch { return { ...DEFAULTS }; }
 }
