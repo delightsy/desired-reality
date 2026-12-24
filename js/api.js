@@ -1,4 +1,9 @@
 const BASE = 'https://openrouter.ai/api/v1';
+// AI Horde: gratuito, rodado por voluntários. Sem chave própria, usa a anônima.
+const HORDE = 'https://oai.aihorde.net/v1';
+const HORDE_ANON = '0000000000';
+// Ordem de preferência no modo automático: roleplay, sem censura, modelos gerais grandes.
+const HORDE_PREFER = [/rpbizkit|cydonia|skyfall|magidonia/i, /meromero|glummer|tutu|rocinante/i, /(2[4-9]|3\d|70)b.*(heretic|uncensored|abliterated)/i, /gemma-4-(26|31)b/i];
 // Bons para roleplay, com menos recusas. Aparecem primeiro na busca vazia.
 const SUGGESTED = ['aion-labs/aion-3.5', 'aion-labs/aion-2.0', 'thedrummer/cydonia-24b-v4.1', 'cognitivecomputations/dolphin-mistral-24b-venice-edition'];
 const THINKING_TOKENS = 4000;
@@ -9,6 +14,8 @@ const MESSAGES = {
   404: 'Nenhum provedor atende a este modelo com os seus ajustes de privacidade. Troque o modelo ou desligue a opção.',
   429: 'Muitos pedidos agora. Espere um pouco ou troque de modelo.',
 };
+const HORDE_BUSY = 'Nenhum voluntário livre para este modelo agora. Tente de novo ou use o modo Automático.';
+Object.assign(MESSAGES, { 408: HORDE_BUSY, 503: HORDE_BUSY, no_eligible_worker: HORDE_BUSY, ChatRequestTimeout: HORDE_BUSY });
 const failure = (code, detail) => new Error(MESSAGES[code] || `Erro do modelo (${code}): ${detail || 'sem detalhes'}`);
 
 export async function models() {
@@ -22,8 +29,41 @@ export async function models() {
     .sort((a, b) => rank(a) - rank(b));
 }
 
-// Lê o stream SSE e entrega os pedaços de texto.
-export async function* readStream(body) {
+export async function hordeModels() {
+  const r = await fetch(`${HORDE}/models`);
+  if (!r.ok) throw failure(r.status);
+  const rank = id => { const i = HORDE_PREFER.findIndex(p => p.test(id)); return i < 0 ? HORDE_PREFER.length : i; };
+  return (await r.json()).data
+    .map(m => ({ id: m.id, name: m.id.split('/').pop(), context: m.context_length || 0, max: m.top_provider?.max_completion_tokens || 0,
+      queued: m.x_horde?.queued || 0, rank: rank(m.id), thinking: !m.supported_parameters?.includes('reasoning_effort') }))
+    .sort((a, b) => a.rank - b.rank || a.queued - b.queued);
+}
+// Até 5 modelos: o primeiro voluntário livre de qualquer um deles responde.
+export function autoModels(list) {
+  const good = list.filter(m => m.rank < HORDE_PREFER.length && m.context >= 16000 && m.max >= 1000 && !m.thinking);
+  return (good.length ? good : list.filter(m => m.context >= 8000 && !m.thinking)).slice(0, 5).map(m => m.id);
+}
+async function hordeRequest(set, body) {
+  let models = [set.hordeModel];
+  if (set.hordeModel === 'auto') models = autoModels(await hordeModels());
+  if (!models.length) throw new Error(HORDE_BUSY);
+  return { url: `${HORDE}/chat/completions`, key: set.hordeKey || HORDE_ANON, body: { ...body, models, reasoning_effort: 'none' } };
+}
+function openRouterRequest(set, body) {
+  body = { ...body, model: set.model };
+  // Modelos que "pensam" gastam tokens antes do texto: dá folga para a resposta não ser cortada.
+  if (set.thinking) {
+    body.max_tokens += THINKING_TOKENS;
+    body.reasoning = { exclude: true, ...(set.thinking === 'low' && { effort: 'low' }) };
+  }
+  // Só usa provedores que não guardam os dados para treino.
+  if (set.private) body.provider = { data_collection: 'deny' };
+  return { url: `${BASE}/chat/completions`, key: set.apiKey, body };
+}
+export const ready = set => set.provider === 'horde' || Boolean(set.apiKey && set.model);
+
+// Lê o stream SSE e entrega os pedaços de texto. Avisa a posição na fila do Horde.
+export async function* readStream(body, onQueue) {
   const reader = body.getReader(), decoder = new TextDecoder();
   let buf = '';
   try {
@@ -33,6 +73,8 @@ export async function* readStream(body) {
       const lines = buf.split(/\r?\n/);
       buf = lines.pop();
       for (const line of lines) {
+        const queue = line.match(/^: horde queue_position=(\d+) wait_time=(\d+)/);
+        if (queue) onQueue?.(Number(queue[1]), Number(queue[2]));
         if (!line.startsWith('data:')) continue;
         const data = line.slice(5).trim();
         if (data === '[DONE]') return;
@@ -46,28 +88,24 @@ export async function* readStream(body) {
   } finally { reader.cancel().catch(() => {}); }
 }
 
-export async function* complete({ set, messages, maxTokens, temperature = set.temperature, signal }) {
-  const body = { model: set.model, messages, max_tokens: maxTokens, temperature, stream: true };
-  // Modelos que "pensam" gastam tokens antes do texto: dá folga para a resposta não ser cortada.
-  if (set.thinking) {
-    body.max_tokens += THINKING_TOKENS;
-    body.reasoning = { exclude: true, ...(set.thinking === 'low' && { effort: 'low' }) };
-  }
-  // Só usa provedores que não guardam os dados para treino.
-  if (set.private) body.provider = { data_collection: 'deny' };
+export async function* complete({ set, messages, maxTokens, temperature = set.temperature, signal, onQueue }) {
+  const base = { messages, max_tokens: maxTokens, temperature, stream: true };
   let r;
   try {
-    r = await fetch(`${BASE}/chat/completions`, {
+    const { url, key, body } = await (set.provider === 'horde' ? hordeRequest : openRouterRequest)(set, base);
+    signal?.throwIfAborted();
+    r = await fetch(url, {
       method: 'POST', signal, body: JSON.stringify(body),
-      headers: { Authorization: `Bearer ${set.apiKey}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     });
   } catch (e) {
     if (e.name === 'AbortError') throw e;
-    throw new Error('Não consegui falar com o OpenRouter. Verifique a internet.');
+    if (!(e instanceof TypeError)) throw e;
+    throw new Error('Não consegui falar com o serviço de IA. Verifique a internet.');
   }
   if (!r.ok) {
     const detail = await r.json().catch(() => null);
     throw failure(r.status, detail?.error?.message);
   }
-  yield* readStream(r.body);
+  yield* readStream(r.body, onQueue);
 }

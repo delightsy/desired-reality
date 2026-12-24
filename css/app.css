@@ -27,6 +27,7 @@ header .avatar{width:36px;height:36px;font-size:1rem}
 .danger{color:#ff9c9c;background:none}
 .notice{padding:12px 14px;border:1px solid var(--accent);border-radius:12px}
 .empty{text-align:center;color:var(--dim);padding:40px 0}
+.group{display:flex;flex-direction:column;gap:16px}
 label{display:flex;flex-direction:column;gap:6px}
 label.btn{display:block}
 label.check{flex-direction:row;align-items:center;gap:10px}

@@ -1,5 +1,5 @@
 // Rede primeiro, cache só quando estiver offline. Nada da API passa por aqui.
-const CACHE = 'desired-reality-v1';
+const CACHE = 'desired-reality-v2';
 const FILES = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/192.png',
   'js/app.js', 'js/api.js', 'js/db.js', 'js/prompt.js', 'js/format.js'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));

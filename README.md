@@ -5,18 +5,18 @@ App pessoal de ficção interativa para adultos (18+), feito para o celular. HTM
 - Personagens com foto, personalidade, cenário e primeira mensagem
 - Resposta em tempo real, outras versões, continuar, editar e apagar
 - Memória com fatos fixados e resumo automático
-- Qualquer modelo de texto do OpenRouter
+- Gratuito com o [AI Horde](https://aihorde.net), sem conta; OpenRouter (pago) opcional
 - Backup em arquivo
 
 ## Privacidade
 
-Personagens, conversas e a chave da API ficam só no navegador do aparelho, nunca neste repositório. O texto da conversa é enviado ao OpenRouter e ao provedor do modelo para gerar as respostas. **Nunca coloque a chave nem um backup neste repositório.**
+Personagens, conversas e a chave da API ficam só no navegador do aparelho, nunca neste repositório. O texto da conversa é enviado ao serviço escolhido para gerar as respostas. No AI Horde, ele é processado em computadores de voluntários, que tecnicamente podem vê-lo: não escreva dados pessoais reais. **Nunca coloque a chave nem um backup neste repositório.**
 
 ## Usar no celular
 
 1. No GitHub: **Settings → Pages → Deploy from a branch → main → / (root) → Save**.
 2. Abra o endereço que o GitHub mostrar e use **Adicionar à tela inicial**.
-3. Em **Ajustes**, cole a chave do OpenRouter e escolha um modelo.
+3. Crie um personagem e converse. Não precisa de chave; em **Ajustes** dá para trocar o serviço e o modelo.
 
 ## Desenvolvimento
 

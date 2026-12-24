@@ -29,7 +29,7 @@ async function home() {
   const set = db.settings();
   app.innerHTML = `<header><h1>Desired Reality</h1><a class="icon" href="#/ajustes" aria-label="Ajustes">⚙</a></header>
   <section class="page">
-    ${set.apiKey && set.model ? '' : '<a class="notice" href="#/ajustes">Falta conectar um modelo. Toque aqui para configurar.</a>'}
+    ${api.ready(set) ? '' : '<a class="notice" href="#/ajustes">Falta conectar um modelo. Toque aqui para configurar.</a>'}
     ${chars.length ? '' : '<p class="empty">Ninguém por aqui ainda.<br>Crie seu primeiro personagem.</p>'}
     <div class="list">${chars.map(c => {
       const m = last(c.id)?.messages.at(-1);
@@ -133,11 +133,18 @@ async function chatView(id) {
     send.setAttribute('aria-label', job ? 'Parar' : 'Enviar');
   }
 
+  function onQueue(position, wait) {
+    const el = log.querySelector('.typing');
+    if (!el || !position) return;
+    const time = wait < 60 ? `${wait} s` : `${Math.ceil(wait / 60)} min`;
+    el.textContent = `na fila: ${position}º, cerca de ${time}`;
+  }
+
   async function compress(set, signal) {
     const msgs = toSummarize(chat, Number(set.budget));
     if (!msgs.length) return;
     let out = '';
-    for await (const p of api.complete({ set, messages: summaryMessages(char, chat, set, msgs), maxTokens: 1500, temperature: .3, signal })) out += p;
+    for await (const p of api.complete({ set, messages: summaryMessages(char, chat, set, msgs), maxTokens: 1000, temperature: .3, signal, onQueue })) out += p;
     if (!out.trim()) return;
     chat.summary = out.trim();
     msgs.forEach(m => m.summarized = true);
@@ -148,7 +155,7 @@ async function chatView(id) {
   function generate(mode) {
     if (job) return;
     const set = db.settings();
-    if (!set.apiKey || !set.model) { toast('Escolha a chave e o modelo em Ajustes.'); return; }
+    if (!api.ready(set)) { toast('Escolha a chave e o modelo em Ajustes.'); return; }
     const ctrl = new AbortController();
     const current = job = { ctrl };
     current.done = (async () => {
@@ -166,7 +173,7 @@ async function chatView(id) {
           else base = text(msg).trimEnd() + ' ';
           draw();
         };
-        for await (const p of api.complete({ set, messages, maxTokens: LENGTHS[set.length].tokens, signal: ctrl.signal })) {
+        for await (const p of api.complete({ set, messages, maxTokens: LENGTHS[set.length].tokens, signal: ctrl.signal, onQueue })) {
           if (!started) begin();
           const near = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
           msg.variants[msg.v] = (base || msg.variants[msg.v]) + p;
@@ -185,7 +192,7 @@ async function chatView(id) {
       }
     })();
     draw();
-    if (mode !== 'more') { log.insertAdjacentHTML('beforeend', '<p class="typing">escrevendo…</p>'); bottom(); }
+    log.insertAdjacentHTML('beforeend', '<p class="typing">escrevendo…</p>'); bottom();
   }
 
   log.onclick = async e => {
@@ -237,10 +244,20 @@ async function settingsView() {
   app.innerHTML = `<header><a class="icon" href="#/" aria-label="Voltar">‹</a><h1>Ajustes</h1></header>
   <form class="page">
     <h2>Modelo</h2>
+    <label>Serviço<select name="provider">
+      <option value="horde" ${s.provider === 'horde' ? 'selected' : ''}>AI Horde (grátis)</option>
+      <option value="openrouter" ${s.provider === 'openrouter' ? 'selected' : ''}>OpenRouter (pago)</option></select></label>
+    <div class="group" data-for="horde">
+      <label>Modelo<small>No automático, responde o primeiro bom modelo livre.</small><select name="hordeModel"><option value="auto">Automático (recomendado)</option></select></label>
+      <label>Chave do AI Horde (opcional)<small>Grátis em aihorde.net/register. Dá prioridade na fila.</small><input name="hordeKey" type="password" autocomplete="off" value="${esc(s.hordeKey)}"></label>
+      <p class="hint">Os modelos rodam em computadores de voluntários, que tecnicamente podem ver o texto. Não escreva nome completo, endereço nem outros dados reais.</p>
+    </div>
+    <div class="group" data-for="openrouter">
     <label>Chave do OpenRouter<small>Fica só neste aparelho. Crie em openrouter.ai/keys, com um limite de gasto.</small><input name="apiKey" type="password" autocomplete="off" value="${esc(s.apiKey)}"></label>
     <label>Modelo<small>Busque pelo nome ou cole o código.</small><input name="model" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(s.model)}"></label>
     <div id="models" class="list"></div>
     <label class="check"><input type="checkbox" name="private" ${s.private ? 'checked' : ''}> Usar só provedores que não coletam meus dados</label>
+    </div>
     <label>Criatividade <output>${s.temperature}</output><input name="temperature" type="range" min="0.3" max="1.5" step="0.05" value="${s.temperature}"></label>
     <label>Tamanho das respostas<select name="length">${Object.entries(LENGTHS).map(([k, v]) => `<option value="${k}" ${k === s.length ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
     <label>Memória recente<small>Mais memória custa mais por mensagem.</small><select name="budget">${[[16000, 'Econômica'], [32000, 'Equilibrada'], [80000, 'Ampla']].map(([v, l]) => `<option value="${v}" ${v === Number(s.budget) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -255,6 +272,11 @@ async function settingsView() {
   </form>`;
   const form = $('form'), box = $('#models'), model = form.elements.model;
   let list = null;
+  const provider = form.elements.provider, horde = form.elements.hordeModel;
+  const toggle = () => form.querySelectorAll('.group').forEach(g => g.hidden = g.dataset.for !== provider.value);
+  provider.onchange = toggle; toggle();
+  if (s.hordeModel !== 'auto') horde.add(new Option(s.hordeModel.split('/').pop(), s.hordeModel, true, true));
+  api.hordeModels().then(l => l.filter(m => m.context >= 8000 && m.id !== s.hordeModel).forEach(m => horde.add(new Option(m.name, m.id)))).catch(() => {});
   const price = n => Number.isFinite(n) && n >= 0 ? `US$ ${n.toFixed(2)}` : '?';
   model.oninput = async () => {
     try { list ??= await api.models(); } catch { box.innerHTML = '<p class="hint">Não consegui carregar a lista de modelos.</p>'; return; }
@@ -269,9 +291,9 @@ async function settingsView() {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(form)), chosen = f.model.trim();
     const isPrivate = form.elements.private.checked;
-    if (chosen) list ??= await api.models().catch(() => null);
+    if (chosen && f.provider === 'openrouter') list ??= await api.models().catch(() => null);
     const thinking = list ? list.find(m => m.id === chosen)?.thinking ?? '' : chosen === s.model ? s.thinking : '';
-    db.saveSettings({ ...f, thinking, apiKey: f.apiKey.trim(), model: chosen, userName: f.userName.trim(), temperature: Number(f.temperature), budget: Number(f.budget), private: isPrivate });
+    db.saveSettings({ ...f, thinking, apiKey: f.apiKey.trim(), hordeKey: f.hordeKey.trim(), model: chosen, userName: f.userName.trim(), temperature: Number(f.temperature), budget: Number(f.budget), private: isPrivate });
     toast('Ajustes salvos.'); go('#/');
   };
   $('#export').onclick = async () => {

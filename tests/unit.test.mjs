@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readStream } from '../js/api.js';
+import { readStream, autoModels } from '../js/api.js';
 import { format } from '../js/format.js';
 import { buildMessages, toSummarize, KEEP_RECENT } from '../js/prompt.js';
 
@@ -16,6 +16,18 @@ test('stream cortado no meio de linhas e de acentos', async () => {
 });
 test('erro no meio do stream é informado', async () => {
   await assert.rejects(collect(stream([new TextEncoder().encode('data: {"error":{"code":402,"message":"x"}}\n\n')])), /créditos/);
+});
+test('posição na fila é informada', async () => {
+  const seen = [];
+  for await (const _ of readStream(stream([new TextEncoder().encode(': horde queue_position=2 wait_time=154\n\ndata: [DONE]\n\n')]), (...a) => seen.push(a)));
+  assert.deepEqual(seen, [[2, 154]]);
+});
+test('automático usa até 5 bons modelos e nunca os pequenos', () => {
+  const m = (id, x) => ({ id, rank: 0, context: 65536, max: 2048, thinking: false, ...x });
+  const small = m('mini', { rank: 4, context: 8192 });
+  assert.deepEqual(autoModels([m('a'), m('curto', { context: 4096 }), m('pensa', { thinking: true }), small]), ['a']);
+  assert.equal(autoModels([1, 2, 3, 4, 5, 6].map(i => m(String(i)))).length, 5);
+  assert.deepEqual(autoModels([small]), ['mini']);
 });
 test('texto do modelo não vira HTML', () => {
   assert.equal(format('<img src=x> *ri* "oi"'), '&lt;img src=x&gt; <em>ri</em> <q>oi</q>');

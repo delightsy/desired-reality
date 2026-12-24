@@ -28,6 +28,14 @@ const server = http.createServer((q, s) => {
     r.fulfill({ headers: { ...h, 'content-type': 'text/event-stream' }, body: `data: ${JSON.stringify({ choices: [{ delta: { content: out } }] })}\n\ndata: [DONE]\n\n` });
   });
   const shot = n => shots && page.screenshot({ path: path.join(shots, n + '.png') });
+  const hordeSent = [];
+  await page.route('https://oai.aihorde.net/**', r => {
+    const h = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+    if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: h });
+    if (r.request().url().endsWith('/models')) return r.fulfill({ headers: h, json: { data: [{ id: 'koboldcpp/RPBizkit-26B', context_length: 65536, top_provider: { max_completion_tokens: 4096 }, supported_parameters: ['reasoning_effort'] }] } });
+    hordeSent.push(r.request().postDataJSON());
+    r.fulfill({ headers: { ...h, 'content-type': 'text/event-stream' }, body: ': horde queue_position=1 wait_time=5\n\ndata: {"choices":[{"delta":{"content":"Resposta grátis"}}]}\n\ndata: [DONE]\n\n' });
+  });
   const say = async t => {
     const n = sent.length;
     await page.fill('#composer textarea', t); await page.click('.send');
@@ -36,7 +44,10 @@ const server = http.createServer((q, s) => {
   const nav = n => page.locator(`#log article:last-child [data-do=${n}]`);
 
   await page.goto(`http://localhost:${server.address().port}/`);
-  await page.click('.notice');
+  assert.equal(await page.locator('.notice').count(), 0, 'funciona sem configurar');
+  await page.click('a[href="#/ajustes"]');
+  await shot('horde');
+  await page.selectOption('[name=provider]', 'openrouter');
   await page.fill('[name=apiKey]', 'chave-falsa');
   await page.fill('[name=model]', 'teste');
   await page.click('#models .card');
@@ -106,6 +117,15 @@ const server = http.createServer((q, s) => {
   assert.equal(sent.at(-1).max_tokens, 4800);
   assert.equal(sent.at(-1).reasoning.exclude, true);
   assert.equal(sent[0].reasoning, undefined);
+  // Serviço gratuito, sem chave.
+  await page.goto(page.url().split('#')[0] + '#/ajustes');
+  await page.selectOption('[name=provider]', 'horde'); await page.click('form .primary');
+  await page.click('.list .card:has-text("Helena")');
+  await page.fill('#composer textarea', 'oi'); await page.click('.send');
+  await page.waitForSelector('text=Resposta grátis');
+  assert.deepEqual(hordeSent[0].models, ['koboldcpp/RPBizkit-26B']);
+  assert.equal(hordeSent[0].model, undefined);
+  assert.equal(hordeSent[0].provider, undefined);
   assert.deepEqual(errors, []);
   console.log('e2e ok');
   await browser.close(); server.close();

@@ -24,8 +24,12 @@ export const putMany = data => run(STORES, 'readwrite', t => {
 });
 
 const KEY = 'desired-reality.settings';
-const DEFAULTS = { apiKey: '', model: '', thinking: '', userName: '', persona: '', temperature: 0.9, length: 'media', budget: 32000, private: true };
+const DEFAULTS = { provider: 'horde', hordeKey: '', hordeModel: 'auto', apiKey: '', model: '', thinking: '', userName: '', persona: '', temperature: 0.9, length: 'media', budget: 32000, private: true };
 export function settings() {
-  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY)) }; } catch { return { ...DEFAULTS }; }
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY)) || {};
+    // Quem já tinha configurado o OpenRouter continua nele.
+    return { ...DEFAULTS, ...(saved.apiKey && saved.model && { provider: 'openrouter' }), ...saved };
+  } catch { return { ...DEFAULTS }; }
 }
 export const saveSettings = s => localStorage.setItem(KEY, JSON.stringify(s));
