@@ -1,0 +1,31 @@
+const STORES = ['characters', 'chats'];
+let opening;
+const open = () => opening ??= new Promise((ok, fail) => {
+  const r = indexedDB.open('desired-reality', 1);
+  r.onupgradeneeded = () => STORES.forEach(s => r.result.createObjectStore(s, { keyPath: 'id' }));
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => fail(r.error);
+});
+async function run(stores, mode, fn) {
+  const db = await open();
+  return new Promise((ok, fail) => {
+    const tx = db.transaction(stores, mode);
+    const req = fn(tx);
+    tx.oncomplete = () => ok(req?.result);
+    tx.onerror = tx.onabort = () => fail(tx.error);
+  });
+}
+export const all = s => run([s], 'readonly', t => t.objectStore(s).getAll());
+export const get = (s, id) => run([s], 'readonly', t => t.objectStore(s).get(id));
+export const put = (s, v) => run([s], 'readwrite', t => t.objectStore(s).put(v));
+export const del = (s, id) => run([s], 'readwrite', t => t.objectStore(s).delete(id));
+export const putMany = data => run(STORES, 'readwrite', t => {
+  for (const s of STORES) for (const v of data[s]) t.objectStore(s).put(v);
+});
+
+const KEY = 'desired-reality.settings';
+const DEFAULTS = { apiKey: '', model: '', userName: '', persona: '', temperature: 0.9, length: 'media', budget: 32000, private: true };
+export function settings() {
+  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY)) }; } catch { return { ...DEFAULTS }; }
+}
+export const saveSettings = s => localStorage.setItem(KEY, JSON.stringify(s));
