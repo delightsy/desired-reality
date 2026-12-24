@@ -2,7 +2,12 @@
 
 App pessoal de ficção interativa para adultos (18+), feito para o celular. HTML, CSS e JavaScript puros, sem build e sem servidor.
 
-- Personagens com foto, personalidade, cenário e primeira mensagem
+- Personagens de obras existentes: a IA lê as wikis (Fandom e Wikipédia) e monta personalidade, voz e abertura
+- Imagens lidas pela IA: a aparência extraída entra em toda resposta e as fotos aparecem durante a cena
+- Universos com elenco, em que a IA é o mestre e interpreta vários personagens
+- Ficha com atributos, testes de d20 rolados pelo app e cenas de múltipla escolha
+- Um crítico que revisa a cena, guarda consequências e aprende o gosto de quem lê
+- Depois de 10 minutos sem resposta, a história muda de rumo uma vez (com o app aberto, ou ao voltar)
 - Resposta em tempo real, outras versões, continuar, editar e apagar
 - Memória com fatos fixados e resumo automático
 - Gratuito com o [AI Horde](https://aihorde.net), sem conta; OpenRouter (pago) opcional
@@ -23,5 +28,5 @@ Personagens, conversas e a chave da API ficam só no navegador do aparelho, nunc
 ```bash
 python3 -m http.server 8000
 node --test tests/unit.test.mjs
-node tests/e2e.cjs   # precisa do Playwright; a API é simulada
+node tests/e2e.cjs & node tests/e2e-rpg.cjs   # precisa do Playwright; a API é simulada
 ```

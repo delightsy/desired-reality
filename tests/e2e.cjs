@@ -23,8 +23,8 @@ const server = http.createServer((q, s) => {
     sent.push(r.request().postDataJSON());
     if (hang) return;
     if (status !== 200) return r.fulfill({ status, headers: h, json: { error: { message: 'x' } } });
-    const summary = sent.at(-1).temperature === 0.3;
-    const out = summary ? 'RESUMO-NOVO' : `*Ela ergue os olhos do livro.* "Resposta ${sent.length}."`;
+    const sys = String(sent.at(-1).messages[0].content);
+    const out = /memória de uma/.test(sys) ? 'RESUMO-NOVO' : /editor exigente/.test(sys) ? 'ESTADO: Porta quebrada.\nLEITOR: Gosta de ironia.\nDIREÇÃO: Menos clichê.' : `*Ela ergue os olhos do livro.* "Resposta ${sent.length}."`;
     r.fulfill({ headers: { ...h, 'content-type': 'text/event-stream' }, body: `data: ${JSON.stringify({ choices: [{ delta: { content: out } }] })}\n\ndata: [DONE]\n\n` });
   });
   const shot = n => shots && page.screenshot({ path: path.join(shots, n + '.png') });
@@ -63,6 +63,7 @@ const server = http.createServer((q, s) => {
   await page.fill('[name=personality]', 'Bibliotecária cética e irônica.');
   await page.fill('[name=greeting]', '*A chuva bate nos vitrais.* "Estamos fechados, {{user}}."');
   await page.click('form .primary');
+  await page.click('text=Começar');
   await page.waitForSelector('#log article');
   assert.match(await page.textContent('#log'), /fechados, Alex/);
 
@@ -90,8 +91,9 @@ const server = http.createServer((q, s) => {
 
   // Conversa longa: gera o resumo e usa ele no pedido seguinte.
   for (let i = 0; i < 5; i++) { await say('x'.repeat(9000)); await nav('again').waitFor(); }
-  assert.ok(sent.some(b => b.temperature === 0.3), 'resumo pedido');
-  assert.match(sent.at(-1).messages[0].content, /RESUMO-NOVO/);
+  const scenes = () => sent.filter(b => /ficção interativa para adultos, e/.test(b.messages[0].content));
+  assert.match(scenes().at(-1).messages[0].content, /RESUMO-NOVO/);
+  assert.match(scenes().at(-1).messages[0].content, /Porta quebrada[\s\S]*Gosta de ironia[\s\S]*Menos clichê/, 'o crítico muda a direção');
 
   await page.reload(); await page.waitForSelector('#log article');
   await page.click('#menu');
@@ -100,27 +102,27 @@ const server = http.createServer((q, s) => {
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
   const file = await dl.path(), raw = fs.readFileSync(file, 'utf8');
   assert.ok(!raw.includes('chave-falsa'), 'backup sem a chave');
-  await page.goto(page.url().split('#')[0] + '#/'); await page.waitForSelector('.list .card');
+  await page.goto(page.url().split('#')[0] + '#/'); await page.waitForSelector('.grid .tile');
   await shot('inicio');
-  await page.click('.list .card'); await page.click('#menu'); await page.click('text=Editar personagem'); await page.click('#del');
+  await page.click('.grid .tile'); await page.click('#menu'); await page.click('text=Editar personagem'); await page.click('#del');
   await page.waitForSelector('.empty');
   await page.goto(page.url().split('#')[0] + '#/ajustes');
   await page.setInputFiles('#import', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(raw) });
-  await page.waitForSelector('.list .card:has-text("Helena")');
+  await page.waitForSelector('.tile:has-text("Helena")');
   // Modelo que pensa recebe folga de tokens.
   await page.goto(page.url().split('#')[0] + '#/ajustes');
   await page.fill('[name=model]', '');
   await page.waitForSelector('#models .card:first-child:has-text("★ Pensa")');
   await page.click('#models .card:first-child'); await page.click('form .primary');
-  await page.click('.list .card:has-text("Helena")');
+  await page.click('.tile:has-text("Helena")');
   await say('oi'); await nav('again').waitFor();
-  assert.equal(sent.at(-1).max_tokens, 4800);
+  assert.equal(sent.at(-1).max_tokens, 5000);
   assert.equal(sent.at(-1).reasoning.exclude, true);
   assert.equal(sent[0].reasoning, undefined);
   // Serviço gratuito, sem chave.
   await page.goto(page.url().split('#')[0] + '#/ajustes');
   await page.selectOption('[name=provider]', 'horde'); await page.click('form .primary');
-  await page.click('.list .card:has-text("Helena")');
+  await page.click('.tile:has-text("Helena")');
   await page.fill('#composer textarea', 'oi'); await page.click('.send');
   await page.waitForSelector('text=Resposta grátis');
   assert.deepEqual(hordeSent[0].models, ['koboldcpp/RPBizkit-26B']);

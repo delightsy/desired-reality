@@ -2,8 +2,9 @@ const BASE = 'https://openrouter.ai/api/v1';
 // AI Horde: gratuito, rodado por voluntários. Sem chave própria, usa a anônima.
 const HORDE = 'https://oai.aihorde.net/v1';
 const HORDE_ANON = '0000000000';
-// Ordem de preferência no modo automático: roleplay, sem censura, modelos gerais grandes.
-const HORDE_PREFER = [/rpbizkit|cydonia|skyfall|magidonia/i, /meromero|glummer|tutu|rocinante/i, /(2[4-9]|3\d|70)b.*(heretic|uncensored|abliterated)/i, /gemma-4-(26|31)b/i];
+// Modo automático: as três primeiras faixas passaram nos testes de escrita em português; o resto é reserva.
+const HORDE_PREFER = [/rpbizkit|cydonia|skyfall|magidonia/i, /gemma-?4-(26|31)b.*(heretic|uncensored)/i, /gemma-?4-(26|31)b/i, /meromero|glummer|tutu|rocinante/i, /(2[4-9]|3\d|70)b/i];
+const HORDE_TESTED = 3;
 // Bons para roleplay, com menos recusas. Aparecem primeiro na busca vazia.
 const SUGGESTED = ['aion-labs/aion-3.5', 'aion-labs/aion-2.0', 'thedrummer/cydonia-24b-v4.1', 'cognitivecomputations/dolphin-mistral-24b-venice-edition'];
 const THINKING_TOKENS = 4000;
@@ -34,18 +35,24 @@ export async function hordeModels() {
   if (!r.ok) throw failure(r.status);
   const rank = id => { const i = HORDE_PREFER.findIndex(p => p.test(id)); return i < 0 ? HORDE_PREFER.length : i; };
   return (await r.json()).data
-    .map(m => ({ id: m.id, name: m.id.split('/').pop(), context: m.context_length || 0, max: m.top_provider?.max_completion_tokens || 0,
+    .map(m => ({ id: m.id, name: m.id.split('/').pop(), context: m.context_length || 0, vision: Boolean(m.architecture?.input_modalities?.includes('image')), max: m.top_provider?.max_completion_tokens || 0,
       queued: m.x_horde?.queued || 0, rank: rank(m.id), thinking: !m.supported_parameters?.includes('reasoning_effort') }))
     .sort((a, b) => a.rank - b.rank || a.queued - b.queued);
 }
 // Até 5 modelos: o primeiro voluntário livre de qualquer um deles responde.
-export function autoModels(list) {
+export function autoModels(list, { vision = false, tokens = 0 } = {}) {
+  list = list.filter(m => m.context >= tokens && (!vision || m.vision));
   const good = list.filter(m => m.rank < HORDE_PREFER.length && m.context >= 16000 && m.max >= 1000 && !m.thinking);
-  return (good.length ? good : list.filter(m => m.context >= 8000 && !m.thinking)).slice(0, 5).map(m => m.id);
+  const best = good.filter(m => m.rank < HORDE_TESTED);
+  return (best.length ? best : good.length ? good : list.filter(m => m.context >= 8000 && !m.thinking)).slice(0, 5).map(m => m.id);
 }
 async function hordeRequest(set, body) {
+  const vision = body.messages.some(m => Array.isArray(m.content));
   let models = [set.hordeModel];
-  if (set.hordeModel === 'auto') models = autoModels(await hordeModels());
+  if (vision || set.hordeModel === 'auto') {
+    const chars = body.messages.reduce((n, m) => n + (typeof m.content === 'string' ? m.content.length : 3000 * m.content.length), 0);
+    models = autoModels(await hordeModels(), { vision, tokens: chars / 3.2 + body.max_tokens });
+  }
   if (!models.length) throw new Error(HORDE_BUSY);
   return { url: `${HORDE}/chat/completions`, key: set.hordeKey || HORDE_ANON, body: { ...body, models, reasoning_effort: 'none' } };
 }
@@ -108,4 +115,17 @@ export async function* complete({ set, messages, maxTokens, temperature = set.te
     throw failure(r.status, detail?.error?.message);
   }
   yield* readStream(r.body, onQueue);
+}
+
+// Pedido de bastidor (pesquisa, visão, crítico): devolve o texto inteiro e tenta de novo uma vez.
+export async function ask(opts) {
+  for (let last = false; ; last = true) {
+    try {
+      let out = '';
+      for await (const p of complete(opts)) out += p;
+      if (out.trim() || last) return out.trim();
+    } catch (e) { if (last || e.name === 'AbortError') throw e; }
+    await new Promise(r => setTimeout(r, 2000));
+    opts.signal?.throwIfAborted();
+  }
 }

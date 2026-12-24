@@ -24,7 +24,8 @@ export const putMany = data => run(STORES, 'readwrite', t => {
 });
 
 const KEY = 'desired-reality.settings';
-const DEFAULTS = { provider: 'horde', hordeKey: '', hordeModel: 'auto', apiKey: '', model: '', thinking: '', userName: '', persona: '', temperature: 0.9, length: 'media', budget: 32000, private: true };
+const DEFAULTS = { provider: 'horde', hordeKey: '', hordeModel: 'auto', apiKey: '', model: '', thinking: '', userName: '', persona: '', temperature: 0.9, length: 'media', budget: 32000, private: true, nudge: true,
+  taste: 'Gosta de texto bem descritivo, com aparência e gestos presentes, tensão, escolhas com consequências reais e personagens fiéis à própria voz. Não gosta de cena parada, enrolação nem personagem genérico.' };
 export function settings() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY)) || {};
