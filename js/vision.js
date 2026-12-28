@@ -1,8 +1,10 @@
 // Lê as imagens e transforma em características físicas que a história usa.
 import { ask } from './api.js';
+import { inClaude } from './claude.js';
 import { parseSections } from './game.js';
 
-export function resize(file, max = 896) {
+// No artefato cada imagem ocupa um documento de até 256 KB.
+export function resize(file, max = inClaude ? 768 : 896) {
   return new Promise((ok, fail) => {
     const r = new FileReader();
     r.onerror = () => fail(r.error);
@@ -13,7 +15,9 @@ export function resize(file, max = 896) {
         const k = Math.min(1, max / Math.max(img.width, img.height)), cv = document.createElement('canvas');
         cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
         cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-        ok(cv.toDataURL('image/jpeg', .82));
+        let out, q = .82;
+        do out = cv.toDataURL('image/jpeg', q); while (inClaude && out.length > 200000 && (q -= .12) > .2);
+        ok(out);
       };
       img.src = r.result;
     };

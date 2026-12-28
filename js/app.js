@@ -5,6 +5,10 @@ import { LENGTHS, CONTINUE, NUDGE, CRITIC_KEYS, text, userName, mentioned, scene
 import { ATTRS, POINTS, MAX_POINTS, parseDirectives, parseSections, guessBonus, findAttr, resolve } from './game.js';
 import { research } from './research.js';
 import { resize, readImages } from './vision.js';
+import { inClaude, saveFile } from './claude.js';
+import { STARTERS } from './starters.js';
+
+const VERSION = 4;
 
 const app = document.getElementById('app');
 const $ = (q, el = app) => el.querySelector(q);
@@ -29,7 +33,23 @@ async function awake(promise) {
   const lock = await navigator.wakeLock?.request('screen').catch(() => null);
   try { return await promise; } finally { lock?.release().catch(() => {}); }
 }
-const go = h => { location.hash === h ? route() : location.hash = h; };
+// No artefato o endereço não pode guardar rotas, então elas ficam em memória.
+let path = '#/';
+const go = h => {
+  if (inClaude) { path = h; return route(); }
+  location.hash === h ? route() : location.hash = h;
+};
+if (inClaude) document.addEventListener('click', e => {
+  const a = e.target.closest('a[href^="#/"]');
+  if (a) { e.preventDefault(); go(a.getAttribute('href')); }
+});
+function sure(msg) {
+  const d = document.createElement('dialog');
+  d.className = 'sure';
+  d.innerHTML = `<form method="dialog"><p>${esc(msg)}</p><button class="btn primary" value="yes">Confirmar</button><button class="btn" value="no">Cancelar</button></form>`;
+  document.body.append(d); d.showModal();
+  return new Promise(ok => d.addEventListener('close', () => { d.remove(); ok(d.returnValue === 'yes'); }));
+}
 const kindOf = c => c.kind || 'character';
 const face = c => c.images?.[0]?.data || c.avatar;
 const avatar = c => face(c)
@@ -46,6 +66,7 @@ async function home() {
   const last = id => chats.filter(c => c.characterId === id).sort((a, b) => b.updated - a.updated)[0];
   chars.sort((a, b) => (last(b.id)?.updated ?? b.created) - (last(a.id)?.updated ?? a.created));
   const list = chars.filter(c => kindOf(c) === tab);
+  const ready = STARTERS.filter(s => s.kind === tab && !chars.some(c => c.id === s.id));
   const empty = { character: 'Ninguém por aqui ainda.<br>Diga um nome e a IA pesquisa o resto.', universe: 'Escolha uma obra e entre no mundo inteiro dela.', player: 'Crie quem você é na história: aparência, poderes e atributos.' };
   app.innerHTML = `<header><h1>Desired Reality</h1><a class="icon" href="#/ajustes" aria-label="Ajustes">⚙</a></header>
   <div class="tabs" role="tablist">${Object.entries(KINDS).map(([k, v]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${v.tab}</button>`).join('')}</div>
@@ -57,13 +78,19 @@ async function home() {
       return `<a class="tile" href="#/${tab === 'player' ? 'editar' : 'abrir'}/${c.id}">${face(c) ? `<img src="${esc(face(c))}" alt="">` : `<i aria-hidden="true">${esc(c.name[0])}</i>`}<span><b>${esc(c.name)}</b><small>${esc((m ? parseDirectives(text(m)).clean : c.tagline || '').slice(0, 80))}</small></span></a>`;
     }).join('')}</div>
     <a class="btn primary" href="#/novo/${tab}">Criar ${KINDS[tab].one}</a>
+    ${ready.length ? `<h2>Prontos para jogar</h2><div class="list">${ready.map(s => `<button class="card starter" data-starter="${s.id}"><span><b>${esc(s.name)}</b><small class="wrap">${esc(s.tagline)}</small></span></button>`).join('')}</div>` : ''}
   </section>`;
+  app.querySelectorAll('[data-starter]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    await db.put('characters', { ...STARTERS.find(s => s.id === b.dataset.starter), images: [], created: Date.now() });
+    go(`#/comecar/${b.dataset.starter}`);
+  });
   app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; home(); });
 }
 
 async function openEntity(id) {
   const chat = (await chatsOf(id))[0];
-  location.replace(chat ? `#/chat/${chat.id}` : `#/comecar/${id}`);
+  go(chat ? `#/chat/${chat.id}` : `#/comecar/${id}`);
 }
 async function startView(id) {
   const c = await db.get('characters', id);
@@ -84,7 +111,7 @@ async function startView(id) {
     e.preventDefault();
     const chat = newChat(c, new FormData(e.target).get('player') || '');
     await db.put('chats', chat);
-    location.replace(`#/chat/${chat.id}`);
+    go(`#/chat/${chat.id}`);
   };
 }
 
@@ -108,9 +135,9 @@ async function editor(id, kind) {
   <form class="page">
     ${input('name', isUniverse ? 'Obra ou universo' : 'Nome', c.name, 'required maxlength="80"')}
     ${kind === 'character' ? input('universe', 'De qual obra?', c.universe, 'maxlength="80" placeholder="Marvel, The Vampire Diaries…"', 'Deixe vazio se o personagem é seu.') : ''}
-    ${isPlayer ? '' : `<button type="button" class="btn accent" id="research">🔎 Pesquisar e montar tudo</button><p class="hint" id="step" role="status">A IA lê as wikis da obra e preenche tudo. No serviço grátis pode levar alguns minutos: deixe esta tela aberta.</p>`}
+    ${isPlayer ? '' : `<button type="button" class="btn accent" id="research">🔎 Pesquisar e montar tudo</button><p class="hint" id="step" role="status">${inClaude ? 'O Claude pesquisa na web e preenche tudo. Leva um ou dois minutos.' : 'A IA lê as wikis da obra e preenche tudo. No serviço grátis pode levar alguns minutos: deixe esta tela aberta.'}</p>`}
     <h2>Imagens</h2>
-    <p class="hint">${isUniverse ? 'Lugares, pôsteres, clima.' : 'Até 6 imagens da mesma pessoa: rosto, corpo, roupas, expressões.'} A IA lê cada detalhe e usa na história. O serviço escolhido em Ajustes recebe as imagens: não envie fotos de pessoas sem o consentimento delas.</p>
+    <p class="hint">${isUniverse ? 'Lugares, pôsteres, clima.' : 'Até 6 imagens da mesma pessoa: rosto, corpo, roupas, expressões.'} A IA lê cada detalhe e usa na história. ${inClaude ? 'O Claude' : 'O serviço escolhido em Ajustes'} recebe as imagens: não envie fotos de pessoas sem o consentimento delas.</p>
     <div class="shots" id="shots"></div>
     <label class="btn">Adicionar imagens<input id="pics" type="file" accept="image/*" multiple hidden></label>
     ${field('appearance', isUniverse ? 'Visual do mundo' : 'Aparência', c.appearance, 'Extraída das imagens. É tratada como lei na história.', 7)}
@@ -170,11 +197,11 @@ async function editor(id, kind) {
       drawImages(); toast('Aparência extraída. Confira o texto.');
     });
   };
-  if ($('#research')) $('#research').onclick = () => {
+  if ($('#research')) $('#research').onclick = async () => {
     const name = form.elements.name.value.trim(), universe = form.elements.universe?.value.trim() || '';
     if (!name || (kind === 'character' && !universe)) return toast(isUniverse ? 'Escreva o nome da obra.' : 'Escreva o nome e a obra.');
     const filled = ['personality', 'scenario', 'greeting'].some(k => form.elements[k].value.trim());
-    if (filled && !confirm('Substituir os textos atuais pela pesquisa?')) return;
+    if (filled && !await sure('Substituir os textos atuais pela pesquisa?')) return;
     task(async (set, signal) => {
       const r = await research({ kind, name, universe, set, signal, onStep: say });
       for (const [k, v] of Object.entries(r.fields)) {
@@ -216,7 +243,7 @@ async function editor(id, kind) {
     tab = kind; go(isPlayer ? '#/' : `#/abrir/${c.id}`);
   };
   if (id) $('#del').onclick = async () => {
-    if (!confirm(`Apagar ${c.name}${isPlayer ? '' : ' e todas as conversas'}?`)) return;
+    if (!await sure(`Apagar ${c.name}${isPlayer ? '' : ' e todas as conversas'}?`)) return;
     if (!isPlayer) for (const chat of await chatsOf(id)) await db.del('chats', chat.id);
     await db.del('characters', id);
     go('#/');
@@ -238,7 +265,7 @@ async function chatView(id) {
   const show = s => format(s.replaceAll('{{user}}', userName(w, db.settings())).replaceAll('{{char}}', char.name));
   app.innerHTML = `<header><a class="icon" href="#/" aria-label="Voltar">‹</a>${avatar(char)}<h1>${esc(char.name)}</h1><button class="icon" id="menu" aria-label="Opções da conversa">⋯</button></header>
   <section id="log"></section>
-  <form id="composer"><label class="icon attach" aria-label="Mostrar uma imagem na cena">🖼<input type="file" id="pic" accept="image/*" hidden></label><textarea rows="1" aria-label="Mensagem"></textarea><button class="send" aria-label="Enviar">➤</button></form>
+  <form id="composer"><label class="icon attach" aria-label="Mostrar uma imagem na cena">🖼<input type="file" id="pic" accept="image/*" hidden></label><textarea id="draft" rows="1" aria-label="Mensagem"></textarea><button class="send" aria-label="Enviar">➤</button></form>
   <dialog id="sheet"></dialog>`;
   const log = $('#log'), box = $('#composer textarea'), send = $('.send'), sheet = $('#sheet');
   const bottom = () => { log.scrollTop = log.scrollHeight; };
@@ -312,6 +339,7 @@ async function chatView(id) {
     const optional = p => p.catch(e => { if (e.name === 'AbortError') throw e; });
     current.done = (async () => {
       let msg = chat.messages.at(-1), base = '', started = false;
+      const before = msg && text(msg);
       try {
         // Bastidores são um extra: se falharem, a conversa continua.
         await optional(ensureBonus(set, ctrl.signal));
@@ -340,6 +368,12 @@ async function chatView(id) {
         if (!started) toast('O modelo devolveu uma resposta vazia. Tente de novo ou troque de modelo.');
       } catch (e) {
         if (e.name !== 'AbortError') toast(e.message);
+        if (e.code === 'refused' && started) { // resposta retirada: volta ao que era
+          if (mode === 'reply' || mode === 'nudge') chat.messages.pop();
+          else if (mode === 'again') { msg.variants.pop(); msg.v = msg.variants.length - 1; }
+          else msg.variants[msg.v] = before;
+          started = false;
+        }
       } finally {
         if (started) { msg.at = Date.now(); if (mode === 'reply') chat.turns = (chat.turns || 0) + 1; await save().catch(() => toast('Não consegui salvar. Verifique o espaço do aparelho.')); }
         job = null;
@@ -392,7 +426,7 @@ async function chatView(id) {
       toast('Anotado. Isso ajusta as próximas respostas.');
     }
     if (act === 'prev' || act === 'next') { m.v = (m.v + (act === 'next' ? 1 : -1) + m.variants.length) % m.variants.length; delete m.vote; }
-    if (act === 'del') { if (!confirm('Apagar esta mensagem?')) return; chat.messages.splice(i, 1); }
+    if (act === 'del') { if (!await sure('Apagar esta mensagem?')) return; chat.messages.splice(i, 1); }
     if (act === 'edit') return editMessage(m);
     await save(); draw();
   };
@@ -419,7 +453,7 @@ async function chatView(id) {
       <a class="btn" href="#/editar/${char.id}">Editar ${KINDS[kindOf(char)].one}</a>
       <button type="button" class="btn danger" id="drop">Apagar esta conversa</button>`);
     $('#mem').onclick = async () => { for (const k of ['pinned', 'world', 'direction', 'summary']) chat[k] = $('#' + k).value; await save(); sheet.close(); toast('Memória salva.'); };
-    $('#drop').onclick = async () => { if (confirm('Apagar esta conversa?')) { bg?.abort(); await db.del('chats', chat.id); go('#/'); } };
+    $('#drop').onclick = async () => { if (await sure('Apagar esta conversa?')) { bg?.abort(); await db.del('chats', chat.id); go('#/'); } };
   };
   $('#pic').onchange = async e => {
     const file = e.target.files[0]; e.target.value = '';
@@ -459,7 +493,8 @@ async function settingsView() {
   app.innerHTML = `<header><a class="icon" href="#/" aria-label="Voltar">‹</a><h1>Ajustes</h1></header>
   <form class="page">
     <h2>Modelo</h2>
-    <label>Serviço<select name="provider">
+    ${inClaude ? `<p class="hint">Quem escreve é o Claude, usando o limite da sua conta. Suas histórias ficam salvas na conta. Cenas de sexo cortam antes do explícito nesta versão.</p>
+    <label>Qualidade<select name="tier"><option value="default">Equilibrada</option><option value="complex" ${s.tier === 'complex' ? 'selected' : ''}>Máxima (mais lenta, gasta mais limite)</option></select></label>` : `    <label>Serviço<select name="provider">
       <option value="horde" ${s.provider === 'horde' ? 'selected' : ''}>AI Horde (grátis)</option>
       <option value="openrouter" ${s.provider === 'openrouter' ? 'selected' : ''}>OpenRouter (pago)</option></select></label>
     <div class="group" data-for="horde">
@@ -472,11 +507,11 @@ async function settingsView() {
       <label>Modelo<small>Busque pelo nome ou cole o código. Para ler imagens, o modelo precisa aceitar imagem.</small><input name="model" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(s.model)}"></label>
       <div id="models" class="list"></div>
       <label class="check"><input type="checkbox" name="private" ${s.private ? 'checked' : ''}> Usar só provedores que não coletam meus dados</label>
-    </div>
+    </div>`}
     <h2>Escrita</h2>
     ${field('taste', 'O que a IA aprendeu sobre você', s.taste, 'Atualizado enquanto você joga. Pode corrigir à vontade.', 5)}
     <label class="check"><input type="checkbox" name="nudge" ${s.nudge ? 'checked' : ''}> Mudar o rumo da cena se eu demorar mais de 10 minutos</label>
-    <label>Criatividade <output>${s.temperature}</output><input name="temperature" type="range" min="0.3" max="1.5" step="0.05" value="${s.temperature}"></label>
+    ${inClaude ? '' : `<label>Criatividade <output>${s.temperature}</output><input name="temperature" type="range" min="0.3" max="1.5" step="0.05" value="${s.temperature}"></label>`}
     <label>Tamanho das respostas<select name="length">${Object.entries(LENGTHS).map(([k, v]) => `<option value="${k}" ${k === s.length ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
     <label>Memória recente<small>Mais memória deixa a resposta mais lenta ou mais cara.</small><select name="budget">${[[16000, 'Econômica'], [32000, 'Equilibrada'], [80000, 'Ampla']].map(([v, l]) => `<option value="${v}" ${v === Number(s.budget) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <h2>Quando jogar sem ficha</h2>
@@ -484,10 +519,22 @@ async function settingsView() {
     ${field('persona', 'Sua persona', s.persona, 'Como os personagens veem você.')}
     <button class="btn primary">Salvar</button>
     <h2>Backup</h2>
-    <p class="hint">Tudo existe só neste navegador. Baixe uma cópia de vez em quando. As chaves não vão no arquivo.</p>
+    <p class="hint">${inClaude ? 'Use para levar suas histórias para o site ou guardar uma cópia.' : 'Tudo existe só neste navegador. Baixe uma cópia de vez em quando. As chaves não vão no arquivo.'}</p>
     <button type="button" class="btn" id="export">Baixar backup</button>
     <label class="btn">Restaurar backup<input type="file" id="import" accept="application/json,.json" hidden></label>
+    <p class="hint">Versão ${VERSION}</p>
   </form>`;
+  if (inClaude) {
+    $('form').onsubmit = async e => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      try {
+        await db.saveSettings({ ...db.settings(), ...f, userName: f.userName.trim(), budget: Number(f.budget), nudge: e.target.elements.nudge.checked });
+        toast('Ajustes salvos.'); go('#/');
+      } catch { toast('Não consegui salvar agora. Tente de novo.'); }
+    };
+    return backup();
+  }
   const form = $('form'), results = $('#models'), model = form.elements.model;
   let list = null;
   const provider = form.elements.provider, horde = form.elements.hordeModel;
@@ -514,11 +561,16 @@ async function settingsView() {
     db.saveSettings({ ...f, thinking, nudge, apiKey: f.apiKey.trim(), hordeKey: f.hordeKey.trim(), model: chosen, userName: f.userName.trim(), temperature: Number(f.temperature), budget: Number(f.budget), private: isPrivate });
     toast('Ajustes salvos.'); go('#/');
   };
+  backup();
+}
+function backup() {
   $('#export').onclick = async () => {
     const data = { app: 'desired-reality', version: 2, taste: db.settings().taste, characters: await db.all('characters'), chats: await db.all('chats') };
+    const name = `desired-reality-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    if (inClaude) return saveFile(name, JSON.stringify(data)).catch(e => toast(e.message || 'O arquivo não foi salvo.'));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
-    a.download = `desired-reality-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = name;
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   };
   $('#import').onchange = async e => {
@@ -528,7 +580,7 @@ async function settingsView() {
         && data.characters.every(c => c.id && c.name && (c.kind === 'universe' || c.age >= 18))
         && data.chats.every(c => c.id && c.characterId && Array.isArray(c.messages) && c.messages.every(m => typeof m.variants?.[m.v] === 'string'));
       if (!valid) throw 0;
-      if (!confirm(`Restaurar ${data.characters.length} fichas e ${data.chats.length} conversas? Itens iguais serão substituídos.`)) return;
+      if (!await sure(`Restaurar ${data.characters.length} fichas e ${data.chats.length} conversas? Itens iguais serão substituídos.`)) return;
       await db.putMany(data);
       if (typeof data.taste === 'string') db.saveSettings({ ...db.settings(), taste: data.taste });
       toast('Backup restaurado.'); go('#/');
@@ -540,12 +592,34 @@ async function settingsView() {
 async function route() {
   leave(); leave = () => {};
   if (job) { job.ctrl.abort(); await job.done; }
-  const [, view, id] = location.hash.split('/');
+  const [, view, id] = (inClaude ? path : location.hash).split('/');
   try {
     await ({ novo: () => editor(null, id), editar: () => editor(id), abrir: () => openEntity(id), comecar: () => startView(id), chat: () => chatView(id), ajustes: settingsView }[view] || home)();
   } catch (e) { console.error(e); toast('Algo deu errado ao abrir esta tela.'); }
 }
-addEventListener('hashchange', route);
-route();
-navigator.storage?.persist?.();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+async function boot(saved) {
+  if (inClaude) app.innerHTML = '<p class="empty">Abrindo suas histórias…</p>';
+  try {
+    const slow = new Promise((_, no) => setTimeout(() => no(new Error('demorou')), 30000));
+    if (!await Promise.race([db.start(), slow])) toast('Sem acesso aos dados da conta: nesta visita, tudo fica só neste navegador.');
+  } catch (e) {
+    console.error(e);
+    app.innerHTML = '<section class="page"><p class="empty">Não consegui abrir suas histórias. Elas continuam guardadas.</p><button class="btn primary">Tentar de novo</button></section>';
+    $('button').onclick = () => boot(saved);
+    return;
+  }
+  if (saved?.path) path = saved.path;
+  await route();
+  for (const [k, v] of Object.entries(saved?.fields || {})) { const el = $(`[name="${k}"],#${k}`); if (el) el.value = v; }
+}
+if (inClaude) {
+  // Uma versão nova recarrega a página: guarda a tela e o que estava sendo digitado.
+  const hot = window.claude.hot;
+  hot?.snapshot?.(() => ({ path, fields: Object.fromEntries([...app.querySelectorAll('textarea,input:not([type=file],[type=password],[type=checkbox],[type=radio])')].filter(e => (e.name || e.id) && e.value).map(e => [e.name || e.id, e.value])) }));
+  if (hot?.ready) hot.ready(boot); else boot(hot?.data);
+} else {
+  addEventListener('hashchange', route);
+  boot();
+  navigator.storage?.persist?.();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}

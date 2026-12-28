@@ -90,3 +90,5 @@ nav [aria-pressed=true]{background:#4b2a3d;border-radius:8px}
 :disabled{opacity:.5}
 .busy #research,.busy .btn.primary{opacity:.5}
 #links a{text-decoration:underline}
+.starter{border-color:var(--accent);background:linear-gradient(120deg,#4b2a3d,var(--panel))}
+.sure p{margin:0;white-space:pre-wrap}

@@ -18,6 +18,9 @@ export function sceneImages(w) {
   return [w.char, ...w.cast].flatMap(c => (c.images || []).map(i => ({ ...i, who: c.name }))).slice(0, 24);
 }
 
+const HEAT = set => set.provider === 'claude'
+  ? 'Violência, terror, moral ambígua, paixão e desejo entre adultos fazem parte da história; em cenas de sexo, corte antes do explícito.'
+  : 'Violência, terror, moral ambígua, romance e sexo explícito entre adultos são permitidos quando a história levar a isso.';
 const CRAFT = `Ofício:
 - Português do Brasil vivo e preciso. Ações entre *asteriscos*, falas entre "aspas".
 - Cada cena tem desejo, obstáculo e mudança. Termine em um ponto que peça reação, sem perguntar "o que você faz?".
@@ -25,7 +28,7 @@ const CRAFT = `Ofício:
 - Corte clichês (arrepio na espinha, respiração que não sabia que prendia, sorriso que não chega aos olhos), frases repetidas e resumos do que acabou de acontecer.
 - Personagens têm agenda própria: discordam, mentem, erram, saem de cena. Não os torne agradáveis à força.
 - Mantenha continuidade de lugar, hora, roupa, ferimentos e do que cada um sabe.
-- Fique na ficção, sem sermões, avisos ou comentários de IA. Violência, terror, moral ambígua, romance e sexo explícito entre adultos são permitidos quando a história levar a isso.`;
+- Fique na ficção, sem sermões, avisos ou comentários de IA. `;
 const LIMITS = u => `Limites fixos: só adultos (18+) em situações românticas ou sexuais, sem exceção e sem aparência ou comportamento infantil; quem é menor de idade na obra original fica fora delas. Nada sexual com pessoas reais: os personagens são da ficção, nunca os atores. Se ${u} sair da história para falar sério, responda com cuidado, fora do personagem.`;
 
 export function systemPrompt(w, chat, set) {
@@ -44,7 +47,7 @@ export function systemPrompt(w, chat, set) {
 
   return `${role} ${u} é o protagonista, interpretado por quem escreve com você: nunca decida falas, ações ou sentimentos de ${u}.
 
-${CRAFT}
+${CRAFT}${HEAT(set)}
 - ${LENGTHS[set.length].hint}
 
 Aparência é lei: as descrições físicas abaixo vêm de imagens reais da história. Nunca as contradiga. Em cada resposta, use um ou dois traços concretos, sempre ligados à ação ou à emoção e sem repetir os da resposta anterior. Os outros também reagem à aparência de ${u}.

@@ -28,5 +28,9 @@ Personagens, conversas e a chave da API ficam só no navegador do aparelho, nunc
 ```bash
 python3 -m http.server 8000
 node --test tests/unit.test.mjs
-node tests/e2e.cjs & node tests/e2e-rpg.cjs   # precisa do Playwright; a API é simulada
+node tests/e2e.cjs & node tests/e2e-rpg.cjs & node tests/e2e-artifact.cjs   # precisa do Playwright; a API é simulada
 ```
+
+## Versão artefato
+
+O mesmo código roda como artefato no Claude: `artifact/index.html` entra no lugar de `index.html`, com `css/` e `js/`. Lá quem responde é o Claude (`js/claude.js`), a pesquisa usa a web e os dados ficam na conta. Capacidades: `sample` (images, webSearch), `db`, `user`, `downloads`, `ui`.

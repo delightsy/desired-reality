@@ -19,7 +19,6 @@ const VOICE = 'VOZ: Solene.\nCENÁRIO: Telhado.\nABERTURA: *Ergo o martelo.* "Qu
   await page.clock.install();
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => /Content Security|TypeError/.test(m.text()) && errors.push(m.text()));
-  page.on('dialog', d => d.accept());
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
   await page.route('https://*.wikipedia.org/**', r => r.fulfill({ headers: cors, json: {} }));
   await page.route('https://*.fandom.com/**', r => r.fulfill({ headers: cors, json: { parse: { title: 'Thor', wikitext: { '*': `Intro\n==Personality==\n${'Orgulhoso e leal. '.repeat(60)}` } } } }));

@@ -1,3 +1,5 @@
+import { claudeComplete } from './claude.js';
+
 const BASE = 'https://openrouter.ai/api/v1';
 // AI Horde: gratuito, rodado por voluntários. Sem chave própria, usa a anônima.
 const HORDE = 'https://oai.aihorde.net/v1';
@@ -67,7 +69,7 @@ function openRouterRequest(set, body) {
   if (set.private) body.provider = { data_collection: 'deny' };
   return { url: `${BASE}/chat/completions`, key: set.apiKey, body };
 }
-export const ready = set => set.provider === 'horde' || Boolean(set.apiKey && set.model);
+export const ready = set => set.provider !== 'openrouter' || Boolean(set.apiKey && set.model);
 
 // Lê o stream SSE e entrega os pedaços de texto. Avisa a posição na fila do Horde.
 export async function* readStream(body, onQueue) {
@@ -95,7 +97,9 @@ export async function* readStream(body, onQueue) {
   } finally { reader.cancel().catch(() => {}); }
 }
 
-export async function* complete({ set, messages, maxTokens, temperature = set.temperature, signal, onQueue }) {
+export async function* complete(opts) {
+  const { set, messages, maxTokens, temperature = set.temperature, signal, onQueue } = opts;
+  if (set.provider === 'claude') return yield* claudeComplete(opts);
   const base = { messages, max_tokens: maxTokens, temperature, stream: true };
   let r;
   try {
@@ -124,7 +128,7 @@ export async function ask(opts) {
       let out = '';
       for await (const p of complete(opts)) out += p;
       if (out.trim() || last) return out.trim();
-    } catch (e) { if (last || e.name === 'AbortError') throw e; }
+    } catch (e) { if (last || e.name === 'AbortError' || opts.set.provider === 'claude') throw e; }
     await new Promise(r => setTimeout(r, 2000));
     opts.signal?.throwIfAborted();
   }

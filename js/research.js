@@ -100,11 +100,13 @@ CONFLITOS: tensões em andamento, segredos e ganchos de história.
 ABERTURA: a cena inicial, em 2 ou 3 parágrafos, chamando o protagonista de {{user}}, com o mundo já em movimento e sem decidir nada por {{user}}.`;
 
 export async function research({ kind, name, universe, set, signal, onStep }) {
-  onStep('Pesquisando nas wikis…');
-  const src = await sources(kind, name, universe, signal);
-  const material = src.map(s => `# ${s.title}\n${s.text}`).join('\n\n').slice(0, 20000) || '(nenhuma fonte encontrada: use só o que você sabe com certeza)';
-  const run = (content, maxTokens) => ask({ set, signal, maxTokens, temperature: .5, messages: [{ role: 'system', content: RULES }, { role: 'user', content }], onQueue: (p, w) => p && onStep(`Montando… na fila: ${p}º, cerca de ${Math.ceil(w / 60)} min`) });
+  const web = set.provider === 'claude';
+  onStep(web ? 'Pesquisando na web…' : 'Pesquisando nas wikis…');
+  const src = web ? [] : await sources(kind, name, universe, signal);
+  const material = src.map(s => `# ${s.title}\n${s.text}`).join('\n\n').slice(0, 20000) || (web ? '(pesquise na web, em wikis da obra: personalidade, história, aparência, relações, falas marcantes)' : '(nenhuma fonte encontrada: use só o que você sabe com certeza)');
   const links = src.map(({ title, url }) => ({ title, url }));
+  const onSources = found => links.push(...found.filter(l => /^https?:/.test(l.url)).slice(0, 6).map(l => ({ title: l.title || l.url, url: l.url })));
+  const run = (content, maxTokens, webSearch = web) => ask({ set, webSearch, onSources, signal, maxTokens, temperature: .5, messages: [{ role: 'system', content: RULES }, { role: 'user', content }], onQueue: (p, w) => p && onStep(`Montando… na fila: ${p}º, cerca de ${Math.ceil(w / 60)} min`) });
   if (kind === 'universe') {
     onStep('Montando o universo e o elenco…');
     const s = parseSections(await run(`${WORLD_ASK}\n\nUniverso: ${name}\n\nFontes:\n${material}`, 2000), WORLD_KEYS);
@@ -127,6 +129,6 @@ ABERTURA: a primeira mensagem, em 2 ou 3 parágrafos, na primeira pessoa do pers
 Personagem: ${name} (${universe})
 Aparência: ${s.APARÊNCIA || ''}
 ${personality}
-${quotes && `Falas originais, só como referência de estilo:\n${quotes}`}`, 1400), VOICE_KEYS);
+${quotes && `Falas originais, só como referência de estilo:\n${quotes}`}`, 1400, false), VOICE_KEYS);
   return { links, fields: { age, tagline: s.FRASE, appearance: s.APARÊNCIA, personality, examples: v.VOZ, scenario: v.CENÁRIO, greeting: v.ABERTURA } };
 }

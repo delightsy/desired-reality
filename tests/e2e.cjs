@@ -15,7 +15,6 @@ const server = http.createServer((q, s) => {
   let status = 200, hang = false;
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => /Content Security|TypeError/.test(m.text()) && errors.push(m.text()));
-  page.on('dialog', d => d.accept());
   await page.route('https://openrouter.ai/**', async r => {
     const h = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
     if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: h });
@@ -54,7 +53,7 @@ const server = http.createServer((q, s) => {
   await page.fill('[name=userName]', 'Alex');
   await shot('ajustes');
   await page.click('form .primary');
-  await page.click('text=Criar personagem');
+  await page.click('a:has-text("Criar personagem")');
   await page.fill('[name=name]', 'Helena');
   await page.fill('[name=age]', '17');
   await page.click('form .primary');
@@ -104,10 +103,11 @@ const server = http.createServer((q, s) => {
   assert.ok(!raw.includes('chave-falsa'), 'backup sem a chave');
   await page.goto(page.url().split('#')[0] + '#/'); await page.waitForSelector('.grid .tile');
   await shot('inicio');
-  await page.click('.grid .tile'); await page.click('#menu'); await page.click('text=Editar personagem'); await page.click('#del');
+  await page.click('.grid .tile'); await page.click('#menu'); await page.click('text=Editar personagem'); await page.click('#del'); await page.click('dialog.sure [value=yes]');
   await page.waitForSelector('.empty');
   await page.goto(page.url().split('#')[0] + '#/ajustes');
   await page.setInputFiles('#import', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(raw) });
+  await page.click('dialog.sure [value=yes]');
   await page.waitForSelector('.tile:has-text("Helena")');
   // Modelo que pensa recebe folga de tokens.
   await page.goto(page.url().split('#')[0] + '#/ajustes');
